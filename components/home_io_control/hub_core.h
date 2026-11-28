@@ -1308,6 +1308,10 @@ class IOHomeControlComponent : public Component,
   /// @return true if device acknowledged; false otherwise, including a named position the device's
   ///         features lack (nothing is sent).
   bool execute_device_command_(const std::string &device_id, CoverCommand cmd);
+  /// Re-queue @p op after COMMAND_RETRY_DELAYS_MS[op.attempt] if it has re-queues left.
+  void schedule_command_retry_(const PendingOperation &op);
+  /// Drop a pending re-queue for @p device_id (a newer command supersedes it).
+  void cancel_command_retry_(const std::string &device_id);
   /// Shared bookkeeping for every 1W transmit: mark the radio busy for the duration of `send`,
   /// then record it as 1W activity so background polls back off for it exactly as they do for a
   /// remote's burst — the radio is equally busy either way. Every 1W execute must go through this;
@@ -1477,6 +1481,9 @@ class IOHomeControlComponent : public Component,
   // --- Runtime state ---
   bool initialized_{false};
   bool busy_{false};
+  /// Set by exchange_and_record_() when an exchange ended without any usable reply; read by
+  /// process_pending_operation_() to tell a silent device from a rejected command.
+  bool last_exchange_silent_{false};
   /// millis() when the last pairing attempt ended; 0 before the first one (see queue_discover_and_pair()).
   uint32_t last_pairing_end_ms_{0};
   bool radio_test_mode_{false};  ///< When true, loop() is suspended for loopback testing.

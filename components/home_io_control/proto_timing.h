@@ -180,6 +180,16 @@ static constexpr int32_t EXCHANGE_RETRY_DELAY_MS =
 /// count form of ExchangeOptions, and the most copies a challenged
 /// request that never closes is followed by, whatever its plan.
 static constexpr uint8_t EXCHANGE_RETRY_COUNT = 3;
+
+/// Re-queues of a movement command whose whole exchange got no answer at all.
+///
+/// Field logs (4 VELUX SSL solar shutters, 28 commands) showed silent windows of 3-11 s during which
+/// *no* low-power receiver answered a start frame, after which every device answered again. The
+/// in-exchange tries all land inside such a window (~1 s apart), so a later re-queue is what
+/// recovers the command. Each delay starts when the failed exchange ends; a newer command for the
+/// same device cancels the pending re-queue.
+static constexpr uint8_t COMMAND_RETRY_MAX = 2;
+static constexpr uint32_t COMMAND_RETRY_DELAYS_MS[COMMAND_RETRY_MAX] = {4000, 10000};
 /// Most attempts any exchange makes, whatever the budget allows: a plan with a long
 /// `exchange_total_budget_ms` still stops here, so a dead device is not hammered with 25 copies of
 /// a read.

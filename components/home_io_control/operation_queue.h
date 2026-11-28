@@ -61,6 +61,9 @@ struct PendingOperation {
   /// Ticket of a ONEWAY_COMMAND or ONEWAY_POSITION (never 0), returned to the caller at enqueue and carried by the
   /// operation's OneWayCommandReport; 0 for every other operation.
   uint32_t ticket{0};
+  /// Dispatch attempt for a movement command: 0 for the user's command, N for its Nth re-queue
+  /// after the device stayed silent (see IOHomeControlComponent::schedule_command_retry_()).
+  uint8_t attempt{0};
 };
 
 /// @brief Serialized pending-operation queue with coalescing, deduplication, and two-band ordering.
@@ -102,6 +105,10 @@ class OperationQueue {
 
   /// Enqueue SET_POSITION_AND_TILT directly (no coalescing needed).
   void enqueue_set_position_and_tilt(const std::string &device_id, uint8_t position, uint8_t tilt_percent);
+
+  /// Re-queue a movement command (SET_POSITION, SET_POSITION_AND_TILT, DEVICE_COMMAND) whose
+  /// exchange got no answer, keeping its attempt counter. Same band as any control operation.
+  void enqueue_command_retry(PendingOperation op);
 
   // --- Named cover command ---
   void enqueue_device_command(const std::string &device_id, CoverCommand cmd);
