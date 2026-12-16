@@ -705,8 +705,7 @@ void IOHomeControlComponent::process_pending_operation_() {
       if (!this->actuators_.set_device_position_and_tilt(operation.device_id, operation.position, operation.tilt))
         this->schedule_command_retry_(operation);
       break;
-    case PendingOperationType::DEVICE_COMMAND:
-    {
+    case PendingOperationType::DEVICE_COMMAND: {
       // The operation is reported as it ended; a silent device's command is also re-queued, without its ticket so the
       // re-queue is not reported a second time.
       const CommandAnswer answer = this->actuators_.execute_device_command(operation.device_id, operation.command);

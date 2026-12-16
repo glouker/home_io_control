@@ -205,6 +205,22 @@ lambda: |-
 - **Another controller's traffic prompts a read.** The hub reads a device itself after another controller moved or changed it, and at most every 10 minutes after another controller only read it. A status read changes nothing on the device; a write, or a challenge that follows no heard read, does. A gateway that polls its devices in the background therefore costs the device one extra read per 10 minutes at most, and lets the cover pick up a change the hub did not hear, such as a rain closure or a button on the motor, the next time that gateway reads it. Without such traffic the hub reads a cover at rest only when the cover sets `status_refresh_interval`; otherwise a change it heard nothing of stays unseen until the next command (issue #207).
 - **A status the device sends by itself is always applied.** Unsolicited `0x71` device status updates are always applied to the entity state and extend settle polling while the device is still moving.
 
+## When a cover does not answer a command
+
+A movement command (a position, a position with tilt, or a named command such as STOP) that gets no reply at all is
+queued again by the hub:
+
+- **Two re-queues, 4 s and then 10 s after the failed exchange.** A cover that stays silent for that long is given up,
+  with `command still unanswered after 2 re-queues, giving up` in the log.
+- **Only silence is retried.** A refusal (see `<Name> Active Issue`), a command the device challenged and never closed,
+  and a command the hub did not send are not queued again.
+- **A newer command wins.** A command for the same cover cancels a re-queue that is still waiting, so a position never
+  runs after the STOP that followed it.
+- **It matters most on `low_power` covers.** Battery and solar receivers can stay silent for several seconds at a time,
+  and then every attempt of one exchange falls inside the same silence
+  ([ADR 0173](../adr/0173-a-movement-command-the-device-never-answered-is-queued-again-after-a-pause.md)). With
+  `logger: level: WARN` the log shows `Device ABC123 silent: re-queueing command in 4000 ms (re-queue 1/2)`.
+
 ## Covers that only open and close
 
 Garage openers, gate openers and swinging shutters of subtype 58 take open, close and stop, and no

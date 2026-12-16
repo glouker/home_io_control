@@ -113,6 +113,10 @@ Pairing reported `paired`, the entity exists, and commands do nothing.
   self-reported power class.
 - **Check the device type.** A command aimed at the wrong capability class is rejected. Compare
   `io_device_type` against what the pairing log reported.
+- **Look for `silent: re-queueing command`.** A cover that did not answer is sent the command again after 4 s and
+  then 10 s ([When a cover does not answer a command](configuration/cover.md#when-a-cover-does-not-answer-a-command)).
+  One cover of a group that moves late is that re-queue at work; `still unanswered after 2 re-queues, giving up` means
+  the cover stayed silent for the whole time.
 - **Enable `<Name> RSSI` and `<Name> Exchange Failures`.** A poor RSSI with a climbing failure
   count is a link problem; a good RSSI with climbing failures is not.
 
