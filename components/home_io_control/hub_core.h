@@ -1479,6 +1479,13 @@ class IOHomeControlComponent : public Component,
   /// @param ticket The ticket the queue returned for the operation.
   /// @param answer How its command ended.
   void report_cover_operation_(uint32_t ticket, const CommandAnswer &answer);
+  /// Re-queue @p op after COMMAND_RETRY_DELAYS_MS[op.attempt] when the last exchange got no answer at all and the
+  /// operation has re-queues left.
+  /// The re-queue carries no ticket: the operation was reported with its first try.
+  /// @return True when a re-queue is pending.
+  bool schedule_command_retry_(const PendingOperation &op);
+  /// Drop a pending re-queue for @p device_id (a newer command supersedes it).
+  void cancel_command_retry_(const std::string &device_id);
   /// Run a queued HEATER_WRITE through HeaterController::run_write() and deliver its reports, with the operation's
   /// ticket and origin, to the subscribers of add_heater_write_report_callback().
   /// @param operation The HEATER_WRITE: device, steps and ticket.
@@ -1645,6 +1652,9 @@ class IOHomeControlComponent : public Component,
 
   bool initialized_{false};
   bool busy_{false};
+  /// Set by exchange_and_record_() when an exchange ended without any usable reply; read by
+  /// process_pending_operation_() to tell a silent device from a rejected command.
+  bool last_exchange_silent_{false};
   /// millis() when the last pairing attempt ended; 0 before the first one (see queue_discover_and_pair()).
   uint32_t last_pairing_end_ms_{0};
   bool radio_test_mode_{false};  ///< When true, loop() is suspended for loopback testing.

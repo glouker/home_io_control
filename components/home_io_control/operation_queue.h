@@ -70,6 +70,9 @@ struct PendingOperation {
   /// SET_FAVORITE_POSITION or CLEAR_FAVORITE_POSITION (never 0), returned to the caller at enqueue and carried by the
   /// operation's reports (OneWayCommandReport, HeaterWriteReport, CoverOperationReport); 0 for every other operation.
   uint32_t ticket{0};
+  /// Dispatch attempt for a movement command: 0 for the user's command, N for its Nth re-queue
+  /// after the device stayed silent (see IOHomeControlComponent::schedule_command_retry_()).
+  uint8_t attempt{0};
   /// HEATER_WRITE only: the steps to write, in order; the device is in @ref device_id and the ticket in @ref ticket,
   /// which the report of every step carries. Empty for every other operation.
   // The empty initializer keeps -Wmissing-field-initializers quiet at the positional initializers of the other
@@ -136,6 +139,10 @@ class OperationQueue {
   /// frame would go out at the normal priority.
   /// @return The operation's ticket (see enqueue_device_command()).
   uint32_t enqueue_set_position_automatic(const std::string &device_id, uint8_t position);
+
+  /// Re-queue a movement command (SET_POSITION, SET_POSITION_AND_TILT, DEVICE_COMMAND) whose
+  /// exchange got no answer, keeping its attempt counter and ticket. Same band as any control operation.
+  void enqueue_command_retry(PendingOperation op);
 
   // --- Named cover command ---
   /// Enqueue DEVICE_COMMAND. Neither coalesced nor deduplicated.

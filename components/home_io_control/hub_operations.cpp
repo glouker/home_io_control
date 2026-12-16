@@ -138,6 +138,7 @@ RequestResult IOHomeControlComponent::exchange_and_record_(const std::string &de
   const bool warn_on_no_response = options.warn_on_no_response;
   const uint32_t retry_after_fail_ms = options.retry_after_fail_ms;
   const ExchangeOutcome outcome = this->exchange_past_device_event_(request, response, options.attempts);
+  this->last_exchange_silent_ = outcome == ExchangeOutcome::FAILED;
   // The one place that knows of a refused exchange (send_and_receive_() made it and logged the fault): nothing was
   // sent, so nothing is recorded here, no exchange failure or link health is charged to the device and no backoff is
   // scheduled here. Every caller sees an exchange that got no reply and handles it as one, with its own retry or
@@ -376,6 +377,7 @@ bool IOHomeControlComponent::request_device_status_(const std::string &device_id
 }
 
 void IOHomeControlComponent::queue_set_device_position(const std::string &device_id, uint8_t position) {
+  this->cancel_command_retry_(device_id);
   if (queue_guard_rejects(this, device_id, QUEUE_GUARD_COVER)) {
     // control() applies the optimistic prediction before calling this method, so a queue-time
     // guard rejection is a command that will not happen and must withdraw it, exactly as
@@ -401,6 +403,7 @@ void IOHomeControlComponent::queue_set_device_position(const std::string &device
 }
 
 uint32_t IOHomeControlComponent::queue_device_command(const std::string &device_id, CoverCommand cmd) {
+  this->cancel_command_retry_(device_id);
   const IoDevice *dev = this->get_device(device_id);
   // Every false return below is a command that will not happen; control() (STOP →
   // apply_optimistic_stop) already predicted, so withdraw it — see queue_set_device_position().
@@ -450,6 +453,7 @@ uint32_t IOHomeControlComponent::queue_clear_favorite_position(const std::string
 }
 
 void IOHomeControlComponent::queue_set_device_tilt(const std::string &device_id, uint8_t tilt_percent) {
+  this->cancel_command_retry_(device_id);
   if (queue_guard_rejects(this, device_id, QUEUE_GUARD_TILT)) {
     // Withdraw the entity's optimistic prediction — see queue_set_device_position().
     this->registry_.rollback_optimistic(device_id);
@@ -474,6 +478,7 @@ void IOHomeControlComponent::queue_set_device_tilt(const std::string &device_id,
 
 void IOHomeControlComponent::queue_set_device_position_and_tilt(const std::string &device_id, uint8_t position,
                                                                 uint8_t tilt_percent) {
+  this->cancel_command_retry_(device_id);
   if (queue_guard_rejects(this, device_id, QUEUE_GUARD_POSITION_AND_TILT)) {
     // Withdraw the entity's optimistic prediction — see queue_set_device_position().
     this->registry_.rollback_optimistic(device_id);
@@ -590,6 +595,36 @@ void IOHomeControlComponent::run_heater_write_(const PendingOperation &operation
 
 // === Cover operation reports ===
 
+bool IOHomeControlComponent::schedule_command_retry_(const PendingOperation &op) {
+  // Only a device that never answered is worth asking again; a refusal or a capability rejection
+  // would fail the same way.
+  if (!this->last_exchange_silent_)
+    return false;
+  uint8_t node_id[NODE_ID_SIZE];
+  if (!hex_to_bytes(op.device_id, node_id, NODE_ID_SIZE))
+    return false;
+  if (op.attempt >= COMMAND_RETRY_MAX) {
+    ESP_LOGW(detail::TAG, "Device %s: command still unanswered after %u re-queues, giving up", op.device_id.c_str(),
+             op.attempt);
+    return false;
+  }
+  const uint32_t delay_ms = COMMAND_RETRY_DELAYS_MS[op.attempt];
+  PendingOperation retry = op;
+  retry.attempt++;
+  retry.ticket = 0;
+  ESP_LOGW(detail::TAG, "Device %s silent: re-queueing command in %" PRIu32 " ms (re-queue %u/%u)",
+           op.device_id.c_str(), delay_ms, retry.attempt, COMMAND_RETRY_MAX);
+  this->set_timeout(decisions::command_retry_timer_id(node_id), delay_ms,
+                    [this, retry]() { this->op_queue_.enqueue_command_retry(retry); });
+  return true;
+}
+
+void IOHomeControlComponent::cancel_command_retry_(const std::string &device_id) {
+  uint8_t node_id[NODE_ID_SIZE];
+  if (hex_to_bytes(device_id, node_id, NODE_ID_SIZE))
+    this->cancel_timeout(decisions::command_retry_timer_id(node_id));
+}
+
 void IOHomeControlComponent::report_cover_operation_(uint32_t ticket, const CommandAnswer &answer) {
   const CoverOperationReport report = decisions::cover_operation_report_of(ticket, answer);
   for (const auto &callback : this->cover_operation_report_callbacks_)
@@ -653,9 +688,11 @@ void IOHomeControlComponent::process_pending_operation_() {
     return;
   const PendingOperation &operation = *opt;
 
+  this->last_exchange_silent_ = false;
   switch (operation.type) {
     case PendingOperationType::SET_POSITION:
-      this->actuators_.set_device_position(operation.device_id, operation.position);
+      if (!this->actuators_.set_device_position(operation.device_id, operation.position))
+        this->schedule_command_retry_(operation);
       break;
     case PendingOperationType::SET_POSITION_AUTOMATIC:
       this->report_cover_operation_(
@@ -665,12 +702,18 @@ void IOHomeControlComponent::process_pending_operation_() {
       this->actuators_.set_device_tilt(operation.device_id, operation.position);
       break;
     case PendingOperationType::SET_POSITION_AND_TILT:
-      this->actuators_.set_device_position_and_tilt(operation.device_id, operation.position, operation.tilt);
+      if (!this->actuators_.set_device_position_and_tilt(operation.device_id, operation.position, operation.tilt))
+        this->schedule_command_retry_(operation);
       break;
     case PendingOperationType::DEVICE_COMMAND:
-      this->report_cover_operation_(operation.ticket,
-                                    this->actuators_.execute_device_command(operation.device_id, operation.command));
+    {
+      // The operation is reported as it ended; a silent device's command is also re-queued, without its ticket so the
+      // re-queue is not reported a second time.
+      const CommandAnswer answer = this->actuators_.execute_device_command(operation.device_id, operation.command);
+      this->report_cover_operation_(operation.ticket, answer);
+      this->schedule_command_retry_(operation);
       break;
+    }
     case PendingOperationType::SET_FAVORITE_POSITION:
       this->report_cover_operation_(operation.ticket,
                                     this->actuators_.set_favorite_position(operation.device_id, operation.position));
